@@ -4,11 +4,13 @@ name: Wisecow CI/CD
 on:
   pull_request:
     branches: [main]
+
   push:
     branches: [main]
     paths-ignore:
       - '*.md'
       - 'screenshots/**'
+
   workflow_dispatch:
 
 concurrency:
@@ -20,12 +22,18 @@ permissions:
 
 env:
   REGISTRY: docker.io
+  IMAGE_NAME: mohammadkasim/wisecow
   DEPLOYMENT: wisecow-deployment
   CONTAINER: wisecow
   NAMESPACE: default
   TEST_IMAGE: wisecow:test
 
 jobs:
+
+  # ==========================================
+  # CI: BUILD, TEST AND PUSH
+  # ==========================================
+
   ci:
     name: CI - Build, Test and Push
     runs-on: ubuntu-latest
@@ -34,29 +42,21 @@ jobs:
       image: ${{ steps.push.outputs.image }}
 
     steps:
+
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Configure Docker Hub Publishing
-        id: dockerhub
+      - name: Validate Docker Hub Credentials
         if: github.event_name != 'pull_request'
         env:
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
-            echo "::warning::Docker Hub credentials are not configured; image publishing and deployment will be skipped."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::error::DOCKERHUB_TOKEN secret is missing."
+            exit 1
           fi
 
-          case "$DOCKERHUB_USERNAME" in
-            */*|*:* )
-              echo "DOCKERHUB_USERNAME must contain only the Docker Hub account name"
-              exit 1
-              ;;
-          esac
-          echo "publish=true" >> "$GITHUB_OUTPUT"
+          echo "Docker Hub credentials are configured."
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -72,6 +72,8 @@ jobs:
 
       - name: Test Wisecow Application
         run: |
+          set -euo pipefail
+
           docker run -d \
             --name wisecow-test \
             -p 4499:4499 \
@@ -81,6 +83,7 @@ jobs:
             docker logs wisecow-test || true
             docker rm -f wisecow-test || true
           }
+
           trap cleanup EXIT
 
           ok=0
@@ -101,24 +104,19 @@ jobs:
           echo "Wisecow application test passed!"
 
       - name: Login to Docker Hub
-        if: >-
-          github.event_name != 'pull_request' &&
-          steps.dockerhub.outputs.publish == 'true'
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
-          username: ${{ vars.DOCKERHUB_USERNAME }}
+          username: mohammadkasim
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Push Docker Image
         id: push
-        if: >-
-          github.event_name != 'pull_request' &&
-          steps.dockerhub.outputs.publish == 'true'
-        env:
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          IMAGE="${REGISTRY}/${DOCKERHUB_USERNAME}/wisecow"
+
+          IMAGE="${REGISTRY}/${IMAGE_NAME}"
 
           docker tag "$TEST_IMAGE" "$IMAGE:latest"
           docker tag "$TEST_IMAGE" "$IMAGE:sha-${GITHUB_SHA}"
@@ -128,33 +126,61 @@ jobs:
 
           echo "image=$IMAGE:sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
+          echo "Docker image pushed successfully."
+
+  # ==========================================
+  # CD: DEPLOY TO MINIKUBE
+  # ==========================================
+
   deploy:
     name: CD - Deploy to Minikube
+
     needs: ci
+
     if: >-
       github.event_name != 'pull_request' &&
       github.ref == 'refs/heads/main' &&
       needs.ci.outputs.image != ''
+
     runs-on: [self-hosted, Linux, X64]
 
     steps:
+
       - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Verify Kubernetes Access
         run: |
+          set -euo pipefail
+
+          echo "Checking Kubernetes context..."
+
           kubectl config current-context
+
+          test "$(kubectl config current-context)" = "minikube"
+
           kubectl get nodes
 
-      - name: Deploy Updated Image
+      - name: Verify TLS Secret
+        run: |
+          kubectl get secret wisecow-tls \
+            -n "${NAMESPACE}"
+
+      - name: Apply Kubernetes Manifests
+        run: |
+          set -euo pipefail
+
+          kubectl apply \
+            -f kubernetes/ \
+            -n "${NAMESPACE}"
+
+      - name: Deploy Updated Docker Image
         env:
           IMAGE: ${{ needs.ci.outputs.image }}
         run: |
           set -euo pipefail
-          test -n "$IMAGE"
-          echo "Applying Kubernetes resources..."
-          kubectl apply -f kubernetes/deployment.yaml -n "${NAMESPACE}"
-          kubectl apply -f kubernetes/service.yaml -n "${NAMESPACE}"
+
+          echo "Deploying image: ${IMAGE}"
 
           kubectl set image \
             "deployment/${DEPLOYMENT}" \
@@ -168,9 +194,21 @@ jobs:
             -n "${NAMESPACE}" \
             --timeout=180s
 
-      - name: Verify Deployment
+      - name: Verify Kubernetes Deployment
         run: |
           set -euo pipefail
-          kubectl get deployment "${DEPLOYMENT}" -n "${NAMESPACE}"
-          kubectl get pods -l app=wisecow -n "${NAMESPACE}"
-          kubectl get svc wisecow-service -n "${NAMESPACE}"
+
+          kubectl get deployment "${DEPLOYMENT}" \
+            -n "${NAMESPACE}"
+
+          kubectl get pods \
+            -l app=wisecow \
+            -n "${NAMESPACE}"
+
+          kubectl get svc wisecow-service \
+            -n "${NAMESPACE}"
+
+          kubectl get ingress wisecow-ingress \
+            -n "${NAMESPACE}"
+
+          echo "Wisecow deployment completed successfully!"
