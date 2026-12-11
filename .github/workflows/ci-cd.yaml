@@ -46,7 +46,7 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           if [ -z "$DOCKERHUB_USERNAME" ]; then
-            echo "::error::Set the DOCKERHUB_USERNAME repository variable."
+            echo "::error::Set the DOCKERHUB_USERNAME repository secret."
             exit 1
           fi
           if [ -z "$DOCKERHUB_TOKEN" ]; then
