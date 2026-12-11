@@ -29,7 +29,7 @@ RUN groupadd --system wisecow && \
 WORKDIR /app
 
 # Copy application source
-COPY --chown=wisecow:wisecow wisecow.sh .
+COPY --chown=wisecow:wisecow --chmod=0755 wisecow.sh .
 
 # Expose application port
 EXPOSE 4499

@@ -2,6 +2,8 @@
 name: Wisecow CI/CD
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     paths-ignore:
@@ -18,10 +20,10 @@ permissions:
 
 env:
   REGISTRY: docker.io
-  IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME }}/wisecow
   DEPLOYMENT: wisecow-deployment
   CONTAINER: wisecow
   NAMESPACE: default
+  TEST_IMAGE: wisecow:test
 
 jobs:
   ci:
@@ -36,11 +38,25 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate Docker Hub Configuration
+        if: github.event_name != 'pull_request'
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          test -n "${{ vars.DOCKERHUB_USERNAME }}" || {
+          test -n "$DOCKERHUB_USERNAME" || {
             echo "DOCKERHUB_USERNAME repository variable is missing"
             exit 1
           }
+          test -n "$DOCKERHUB_TOKEN" || {
+            echo "DOCKERHUB_TOKEN repository secret is missing"
+            exit 1
+          }
+          case "$DOCKERHUB_USERNAME" in
+            */*|*:* )
+              echo "DOCKERHUB_USERNAME must contain only the Docker Hub account name"
+              exit 1
+              ;;
+          esac
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -50,7 +66,7 @@ jobs:
         with:
           context: .
           load: true
-          tags: wisecow:test
+          tags: ${{ env.TEST_IMAGE }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -59,7 +75,7 @@ jobs:
           docker run -d \
             --name wisecow-test \
             -p 4499:4499 \
-            wisecow:test
+            "$TEST_IMAGE"
 
           cleanup() {
             docker logs wisecow-test || true
@@ -85,6 +101,7 @@ jobs:
           echo "Wisecow application test passed!"
 
       - name: Login to Docker Hub
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
@@ -92,11 +109,15 @@ jobs:
 
       - name: Push Docker Image
         id: push
+        if: github.event_name != 'pull_request'
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
         run: |
-          IMAGE="${REGISTRY}/${IMAGE_NAME}"
+          set -euo pipefail
+          IMAGE="${REGISTRY}/${DOCKERHUB_USERNAME}/wisecow"
 
-          docker tag wisecow:test "$IMAGE:latest"
-          docker tag wisecow:test "$IMAGE:sha-${GITHUB_SHA}"
+          docker tag "$TEST_IMAGE" "$IMAGE:latest"
+          docker tag "$TEST_IMAGE" "$IMAGE:sha-${GITHUB_SHA}"
 
           docker push "$IMAGE:latest"
           docker push "$IMAGE:sha-${GITHUB_SHA}"
@@ -106,10 +127,13 @@ jobs:
   deploy:
     name: CD - Deploy to Minikube
     needs: ci
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64]
 
     steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
       - name: Verify Kubernetes Access
         run: |
           kubectl config current-context
@@ -119,23 +143,27 @@ jobs:
         env:
           IMAGE: ${{ needs.ci.outputs.image }}
         run: |
-          echo "Deploying image: $IMAGE"
+          set -euo pipefail
+          test -n "$IMAGE"
+          echo "Applying Kubernetes resources..."
+          kubectl apply -f kubernetes/deployment.yaml -n "${NAMESPACE}"
+          kubectl apply -f kubernetes/service.yaml -n "${NAMESPACE}"
 
           kubectl set image \
-            deployment/${DEPLOYMENT} \
-            ${CONTAINER}=${IMAGE} \
-            -n ${NAMESPACE}
+            "deployment/${DEPLOYMENT}" \
+            "${CONTAINER}=${IMAGE}" \
+            -n "${NAMESPACE}"
 
       - name: Wait for Kubernetes Rollout
         run: |
           kubectl rollout status \
-            deployment/${DEPLOYMENT} \
-            -n ${NAMESPACE} \
+            "deployment/${DEPLOYMENT}" \
+            -n "${NAMESPACE}" \
             --timeout=180s
 
       - name: Verify Deployment
         run: |
-          kubectl get deployment ${DEPLOYMENT} -n ${NAMESPACE}
-          kubectl get pods -l app=wisecow -n ${NAMESPACE}
-          kubectl get svc wisecow-service -n ${NAMESPACE}
-          kubectl get ingress wisecow-ingress -n ${NAMESPACE}
+          set -euo pipefail
+          kubectl get deployment "${DEPLOYMENT}" -n "${NAMESPACE}"
+          kubectl get pods -l app=wisecow -n "${NAMESPACE}"
+          kubectl get svc wisecow-service -n "${NAMESPACE}"
