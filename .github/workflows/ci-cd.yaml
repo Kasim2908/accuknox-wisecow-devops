@@ -127,13 +127,9 @@ jobs:
 
           echo "image=$IMAGE:sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
-  deploy:
-    name: CD - Deploy to Minikube
-    needs: ci
-    if: >-
-      github.event_name != 'pull_request' &&
-      github.ref == 'refs/heads/main' &&
-      needs.ci.outputs.image != ''
+    deploy:
+    name: Deploy to Minikube
+    needs: build-and-push
     runs-on: [self-hosted, Linux, X64]
 
     steps:
