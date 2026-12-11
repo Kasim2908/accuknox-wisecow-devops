@@ -1,5 +1,5 @@
 
-name: Wisecow CI Pipeline
+name: Wisecow CI/CD Pipeline
 
 on:
   push:
@@ -36,3 +36,31 @@ jobs:
           tags: |
             mohammadkasim/wisecow:latest
             mohammadkasim/wisecow:${{ github.sha }}
+
+  deploy:
+    name: Deploy to Minikube
+    needs: build-and-push
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64]
+
+    steps:
+      - name: Verify Kubernetes Access
+        run: |
+          kubectl config current-context
+          kubectl get nodes
+
+      - name: Deploy Updated Image
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          kubectl set image deployment/wisecow-deployment \
+            wisecow=mohammadkasim/wisecow:${IMAGE_TAG}
+
+          kubectl rollout status deployment/wisecow-deployment \
+            --timeout=180s
+
+      - name: Verify Deployment
+        run: |
+          kubectl get deployment wisecow-deployment
+          kubectl get pods -l app=wisecow
+
