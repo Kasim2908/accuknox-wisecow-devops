@@ -11,6 +11,14 @@ sudo apt install fortune-mod cowsay -y
 1. Run `./wisecow.sh`
 2. Point the browser to server port (default 4499)
 
+## CI/CD configuration
+
+For pushes to `main`, configure the `DOCKERHUB_USERNAME` repository variable and
+the `DOCKERHUB_TOKEN` repository secret. The token must be able to push images
+to the `wisecow` repository. The deploy job also requires a self-hosted Linux
+x64 runner with `kubectl` access to the target Minikube cluster. Pull requests
+build and test the image but do not publish or deploy it.
+
 ## What to expect?
 ![wisecow](https://github.com/nyrahul/wisecow/assets/9133227/8d6bfde3-4a5a-480e-8d55-3fef60300d98)
 
