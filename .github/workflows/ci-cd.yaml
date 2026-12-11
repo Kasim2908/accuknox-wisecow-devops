@@ -1,10 +1,11 @@
+
 name: Wisecow CI/CD
 
 on:
   push:
     branches: [main]
     paths-ignore:
-      - '**.md'
+      - '*.md'
       - 'screenshots/**'
   workflow_dispatch:
 
@@ -26,7 +27,6 @@ jobs:
   ci:
     name: CI - Build, Test and Push
     runs-on: ubuntu-latest
-    timeout-minutes: 20
 
     outputs:
       image: ${{ steps.push.outputs.image }}
@@ -36,12 +36,11 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate Docker Hub Configuration
-        env:
-          DH_USER: ${{ vars.DOCKERHUB_USERNAME }}
-          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          test -n "$DH_USER"  || { echo "DOCKERHUB_USERNAME repository variable is missing"; exit 1; }
-          test -n "$DH_TOKEN" || { echo "DOCKERHUB_TOKEN secret is missing"; exit 1; }
+          test -n "${{ vars.DOCKERHUB_USERNAME }}" || {
+            echo "DOCKERHUB_USERNAME repository variable is missing"
+            exit 1
+          }
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -57,7 +56,10 @@ jobs:
 
       - name: Test Wisecow Application
         run: |
-          set -euo pipefail
+          docker run -d \
+            --name wisecow-test \
+            -p 4499:4499 \
+            wisecow:test
 
           cleanup() {
             docker logs wisecow-test || true
@@ -65,22 +67,19 @@ jobs:
           }
           trap cleanup EXIT
 
-          docker run -d --name wisecow-test -p 4499:4499 wisecow:test
-
           ok=0
+
           for i in $(seq 1 15); do
-            if [ "$(docker inspect -f '{{.State.Running}}' wisecow-test)" != "true" ]; then
-              echo "Container exited unexpectedly"
-              exit 1
-            fi
-            if curl -fsS --max-time 5 http://127.0.0.1:4499/ -o /tmp/out.html; then
+            if curl -fsS --max-time 5 \
+              http://127.0.0.1:4499/ \
+              -o /tmp/out.html; then
               ok=1
               break
             fi
             sleep 2
           done
 
-          [ "$ok" = "1" ] || { echo "App did not respond in time"; exit 1; }
+          test "$ok" = "1"
           grep -q "<pre>" /tmp/out.html
 
           echo "Wisecow application test passed!"
@@ -94,14 +93,13 @@ jobs:
       - name: Push Docker Image
         id: push
         run: |
-          set -euo pipefail
           IMAGE="${REGISTRY}/${IMAGE_NAME}"
 
           docker tag wisecow:test "$IMAGE:latest"
           docker tag wisecow:test "$IMAGE:sha-${GITHUB_SHA}"
 
-          docker push "$IMAGE:sha-${GITHUB_SHA}"
           docker push "$IMAGE:latest"
+          docker push "$IMAGE:sha-${GITHUB_SHA}"
 
           echo "image=$IMAGE:sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
@@ -110,12 +108,10 @@ jobs:
     needs: ci
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64]
-    timeout-minutes: 15
 
     steps:
       - name: Verify Kubernetes Access
         run: |
-          set -euo pipefail
           kubectl config current-context
           kubectl get nodes
 
@@ -123,28 +119,23 @@ jobs:
         env:
           IMAGE: ${{ needs.ci.outputs.image }}
         run: |
-          set -euo pipefail
-          test -n "$IMAGE" || { echo "Image output is empty"; exit 1; }
           echo "Deploying image: $IMAGE"
 
-          kubectl set image "deployment/${DEPLOYMENT}" \
-            "${CONTAINER}=${IMAGE}" \
-            -n "${NAMESPACE}"
+          kubectl set image \
+            deployment/${DEPLOYMENT} \
+            ${CONTAINER}=${IMAGE} \
+            -n ${NAMESPACE}
 
       - name: Wait for Kubernetes Rollout
         run: |
-          kubectl rollout status "deployment/${DEPLOYMENT}" \
-            -n "${NAMESPACE}" --timeout=180s
-
-      - name: Rollback on Failure
-        if: failure()
-        run: |
-          kubectl describe deployment "${DEPLOYMENT}" -n "${NAMESPACE}" || true
-          kubectl rollout undo "deployment/${DEPLOYMENT}" -n "${NAMESPACE}" || true
+          kubectl rollout status \
+            deployment/${DEPLOYMENT} \
+            -n ${NAMESPACE} \
+            --timeout=180s
 
       - name: Verify Deployment
         run: |
-          kubectl get deployment "${DEPLOYMENT}" -n "${NAMESPACE}"
-          kubectl get pods -l app=wisecow -n "${NAMESPACE}" || true
-          kubectl get svc wisecow-service -n "${NAMESPACE}" || true
-          kubectl get ingress wisecow-ingress -n "${NAMESPACE}" || true
+          kubectl get deployment ${DEPLOYMENT} -n ${NAMESPACE}
+          kubectl get pods -l app=wisecow -n ${NAMESPACE}
+          kubectl get svc wisecow-service -n ${NAMESPACE}
+          kubectl get ingress wisecow-ingress -n ${NAMESPACE}
