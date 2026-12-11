@@ -18,7 +18,7 @@ permissions:
 
 env:
   REGISTRY: docker.io
-  IMAGE_NAME: ${{ vars.DOCKERHUB_USERNAME }}/wisecow
+  IMAGE_NAME: mohammadkasim/wisecow
   DEPLOYMENT: wisecow-deployment
   CONTAINER: wisecow
   NAMESPACE: default
