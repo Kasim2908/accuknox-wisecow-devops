@@ -13,10 +13,12 @@ sudo apt install fortune-mod cowsay -y
 
 ## CI/CD configuration
 
-For pushes to `main`, configure the `DOCKERHUB_USERNAME` repository variable and
-the `DOCKERHUB_TOKEN` repository secret. The token must be able to push images
-to the `wisecow` repository. The deploy job also requires a self-hosted Linux
-x64 runner with `kubectl` access to the target Minikube cluster. Pull requests
+For image publishing and deployment on pushes to `main`, configure the
+`DOCKERHUB_USERNAME` repository variable and the `DOCKERHUB_TOKEN` repository
+secret. The token must be able to push images to the `wisecow` repository.
+Without these settings, the workflow still builds and tests the image but skips
+publishing and deployment. The deploy job also requires a self-hosted Linux x64
+runner with `kubectl` access to the target Minikube cluster. Pull requests
 build and test the image but do not publish or deploy it.
 
 ## What to expect?
