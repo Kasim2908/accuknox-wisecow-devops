@@ -22,7 +22,7 @@ spec:
     spec:
       containers:
         - name: wisecow
-          image: mohammadkasim/wisecow:v2
+          image: ghcr.io/kasim2908/accuknox-wisecow-devops:latest
           imagePullPolicy: IfNotPresent
 
           ports:
