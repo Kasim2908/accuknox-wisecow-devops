@@ -37,26 +37,26 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Validate Docker Hub Configuration
+      - name: Configure Docker Hub Publishing
+        id: dockerhub
         if: github.event_name != 'pull_request'
         env:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          test -n "$DOCKERHUB_USERNAME" || {
-            echo "DOCKERHUB_USERNAME repository variable is missing"
-            exit 1
-          }
-          test -n "$DOCKERHUB_TOKEN" || {
-            echo "DOCKERHUB_TOKEN repository secret is missing"
-            exit 1
-          }
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::warning::Docker Hub credentials are not configured; image publishing and deployment will be skipped."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           case "$DOCKERHUB_USERNAME" in
             */*|*:* )
               echo "DOCKERHUB_USERNAME must contain only the Docker Hub account name"
               exit 1
               ;;
           esac
+          echo "publish=true" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -101,7 +101,9 @@ jobs:
           echo "Wisecow application test passed!"
 
       - name: Login to Docker Hub
-        if: github.event_name != 'pull_request'
+        if: >-
+          github.event_name != 'pull_request' &&
+          steps.dockerhub.outputs.publish == 'true'
         uses: docker/login-action@v3
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
@@ -109,7 +111,9 @@ jobs:
 
       - name: Push Docker Image
         id: push
-        if: github.event_name != 'pull_request'
+        if: >-
+          github.event_name != 'pull_request' &&
+          steps.dockerhub.outputs.publish == 'true'
         env:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
         run: |
@@ -127,7 +131,10 @@ jobs:
   deploy:
     name: CD - Deploy to Minikube
     needs: ci
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      needs.ci.outputs.image != ''
     runs-on: [self-hosted, Linux, X64]
 
     steps:
