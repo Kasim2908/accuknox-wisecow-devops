@@ -1,8 +1,12 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Generated logs
+*.log
+
 # TLS certificates and private keys
 certs/
 *.key
 *.crt
-
-# Local files
-response
-*.log
