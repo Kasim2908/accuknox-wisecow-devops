@@ -14,7 +14,7 @@ sudo apt install fortune-mod cowsay -y
 ## CI/CD configuration
 
 For image publishing and deployment on pushes to `main`, configure the
-`DOCKERHUB_USERNAME` repository variable and the `DOCKERHUB_TOKEN` repository
+`DOCKERHUB_USERNAME` repository variable and the `DOCKER_TOKEN` repository
 secret. The token must be able to push images to the `wisecow` repository.
 Without these settings, the workflow still builds and tests the image but skips
 publishing and deployment. The deploy job also requires a self-hosted Linux x64
