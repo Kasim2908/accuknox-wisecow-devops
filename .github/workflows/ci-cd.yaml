@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DOCKERHUB_USERNAME: mohammadkasim
+  DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
   IMAGE_NAME: wisecow
   DEPLOYMENT_NAME: wisecow-deployment
   CONTAINER_NAME: wisecow
@@ -35,6 +35,9 @@ jobs:
   ci:
     name: CI - Build and Test
     runs-on: ubuntu-latest
+
+    outputs:
+      publish_enabled: ${{ steps.dockerhub.outputs.publish }}
 
     steps:
 
@@ -95,32 +98,40 @@ jobs:
       # PUBLISH IMAGE ONLY ON MAIN
       # ======================================
 
-      - name: Validate Docker Hub Secret
-        if: github.event_name != 'pull_request'
+      - name: Check Docker Hub Credentials
+        id: dockerhub
         env:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          if [ -z "$DOCKERHUB_TOKEN" ]; then
-            echo "::error::DOCKERHUB_TOKEN secret is missing"
-            exit 1
+          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Docker Hub publishing and deployment skipped because DOCKERHUB_USERNAME or DOCKERHUB_TOKEN is not configured."
           fi
 
       - name: Login to Docker Hub
-        if: github.event_name != 'pull_request'
+        if: >-
+          github.event_name != 'pull_request' &&
+          github.ref == 'refs/heads/main' &&
+          steps.dockerhub.outputs.publish == 'true'
         uses: docker/login-action@v3
         with:
           username: ${{ env.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and Push Docker Image
-        if: github.event_name != 'pull_request'
+        if: >-
+          github.event_name != 'pull_request' &&
+          github.ref == 'refs/heads/main' &&
+          steps.dockerhub.outputs.publish == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           tags: |
-            docker.io/mohammadkasim/wisecow:latest
-            docker.io/mohammadkasim/wisecow:${{ github.sha }}
+            docker.io/${{ env.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest
+            docker.io/${{ env.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
 
   # ==========================================
   # JOB 2: CONTINUOUS DEPLOYMENT
@@ -133,7 +144,8 @@ jobs:
 
     if: >-
       github.event_name != 'pull_request' &&
-      github.ref == 'refs/heads/main'
+      github.ref == 'refs/heads/main' &&
+      needs.ci.outputs.publish_enabled == 'true'
 
     runs-on: [self-hosted, Linux, X64]
 
@@ -159,7 +171,7 @@ jobs:
       - name: Verify Docker Image
         run: |
           docker manifest inspect \
-            docker.io/mohammadkasim/wisecow:${GITHUB_SHA}
+            "docker.io/${DOCKERHUB_USERNAME}/${IMAGE_NAME}:${GITHUB_SHA}"
 
       - name: Apply Kubernetes Manifests
         run: |
@@ -167,34 +179,34 @@ jobs:
 
           kubectl apply \
             -f kubernetes/deployment.yaml \
-            -n default
+            -n "$NAMESPACE"
 
           kubectl apply \
             -f kubernetes/service.yaml \
-            -n default
+            -n "$NAMESPACE"
 
           kubectl apply \
             -f kubernetes/ingress.yaml \
-            -n default
+            -n "$NAMESPACE"
 
       - name: Update Kubernetes Deployment
         run: |
           set -e
 
-          IMAGE="docker.io/mohammadkasim/wisecow:${GITHUB_SHA}"
+          IMAGE="docker.io/${DOCKERHUB_USERNAME}/${IMAGE_NAME}:${GITHUB_SHA}"
 
           echo "Deploying image: $IMAGE"
 
           kubectl set image \
-            deployment/wisecow-deployment \
-            wisecow="$IMAGE" \
-            -n default
+            "deployment/${DEPLOYMENT_NAME}" \
+            "${CONTAINER_NAME}=${IMAGE}" \
+            -n "$NAMESPACE"
 
       - name: Wait for Deployment
         run: |
           kubectl rollout status \
-            deployment/wisecow-deployment \
-            -n default \
+            "deployment/${DEPLOYMENT_NAME}" \
+            -n "$NAMESPACE" \
             --timeout=180s
 
       - name: Verify Deployment
@@ -202,15 +214,15 @@ jobs:
           set -e
 
           echo "Checking deployment..."
-          kubectl get deployment wisecow-deployment
+          kubectl get deployment "$DEPLOYMENT_NAME" -n "$NAMESPACE"
 
           echo "Checking pods..."
-          kubectl get pods -l app=wisecow
+          kubectl get pods -l app=wisecow -n "$NAMESPACE"
 
           echo "Checking service..."
-          kubectl get svc wisecow-service
+          kubectl get svc wisecow-service -n "$NAMESPACE"
 
           echo "Checking ingress..."
-          kubectl get ingress wisecow-ingress
+          kubectl get ingress wisecow-ingress -n "$NAMESPACE"
 
           echo "Wisecow deployment successful!"
